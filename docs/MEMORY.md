@@ -2,7 +2,7 @@
 
 ## Fase Atual
 - [x] **Fase 1:** Arquitetura, Fluxogramas, DER e Taxonomia de Erros (`docs/DIAGRAMS.md`)
-- [ ] **Fase 2:** Docker Compose (PostgreSQL + LocalStack) + Migrations SQL manuais
+- [x] **Fase 2:** Docker Compose (PostgreSQL porta 5433 + LocalStack SQS FIFO) + Migration SQL manual (`Migration20261130170000_InitialSchema`) auditada com ataques reais no Postgres
 - [ ] **Fase 3:** Domínio OOP puro (`Money`, `Wallet`, `WagerTransaction`, `WalletLedgerEntry`, `InboxMessage`, `OutboxMessage`, `IntegrationEvent`) + testes unitários
 - [ ] **Fase 4:** MikroORM + Use Cases + API HTTP + Reconciliação + Auth no-op
 - [ ] **Fase 5:** SQS FIFO Consumer (Inbox) + Outbox Publisher concorrente + Worker `PENDING_REFERENCE`
@@ -20,7 +20,7 @@
 
 ## Checklist Anti-Eliminação (Revisar em toda PR/Commit)
 - [ ] Zero `number` para dinheiro
-- [ ] Constraints de unicidade, imutabilidade e saldo >= 0 no PostgreSQL
+- [x] Constraints de unicidade, imutabilidade e saldo >= 0 no PostgreSQL (validado com ataques reais em `psql`)
 - [ ] Idempotência persistente (`Idempotency-Key` + `payloadHash` canônico)
 - [ ] Inbox + Wallet + Ledger + Outbox na mesma transação SQL
 - [ ] `wallet.balance == saldo reconstruído pelo ledger` em todos os testes
