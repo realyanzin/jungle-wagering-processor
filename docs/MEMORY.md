@@ -3,7 +3,7 @@
 ## Fase Atual
 - [x] **Fase 1:** Arquitetura, Fluxogramas, DER e Taxonomia de Erros (`docs/DIAGRAMS.md`)
 - [x] **Fase 2:** Docker Compose (PostgreSQL porta 5433 + LocalStack SQS FIFO) + Migration SQL manual (`Migration20261130170000_InitialSchema`) auditada com ataques reais no Postgres
-- [ ] **Fase 3:** Domínio OOP puro (`Money`, `Wallet`, `WagerTransaction`, `WalletLedgerEntry`, `InboxMessage`, `OutboxMessage`, `IntegrationEvent`) + testes unitários
+- [ ] **Fase 3:** Domínio OOP puro *(em andamento — 3.1 `Money` ✅, 3.2 `Wallet` + `WalletLedgerEntry` ✅; próximas: 3.3 `WagerTransaction`, 3.4 `Inbox`/`Outbox`/`IntegrationEvent`)* + testes unitários
 - [ ] **Fase 4:** MikroORM + Use Cases + API HTTP + Reconciliação + Auth no-op
 - [ ] **Fase 5:** SQS FIFO Consumer (Inbox) + Outbox Publisher concorrente + Worker `PENDING_REFERENCE`
 - [ ] **Fase 6:** Observabilidade + 8 Testes de Concorrência Real + `README.md` & `ARCHITECTURE.md`

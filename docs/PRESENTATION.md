@@ -118,3 +118,50 @@ Testamos 5 ataques diretos no banco (`psql`) dentro de uma transação com `ROLL
 - **Dois `REFUND`s simultâneos:** defesa em 2 camadas — `FOR UPDATE` na `wallet_id` serializa as transações + **Partial Unique Index** no Postgres torna impossível gravar dois `REFUND`s `PROCESSED` para a mesma `BET`.
 - **Reprocessamento de `PENDING_REFERENCE`:** máximo 5 tentativas com backoff exponencial (`2s → 4s → 8s → 16s → 32s`, configurável via env) → expira para `REJECTED` (`REFERENCE_NOT_FOUND_EXPIRED`).
 - **Autenticação:** `ProviderIdentityPort` + `AuthGuard` no-op documentado (decisão explícita de timebox autorizada na Seção 2 do `SPEC.md`).
+
+---
+
+## 6. Padrões OOP da Camada de Domínio (Fase 3)
+
+- **Domínio Puro (Clean Architecture / DDD):** nenhum arquivo em `src/domain/` importa NestJS ou MikroORM — só TypeScript puro + `decimal.js`. Isso permite testar todas as regras financeiras em milissegundos e trocar de ORM/framework sem tocar nas regras de negócio.
+- **Always-Valid Domain Model (`private constructor` + Static Factories):**
+  - Trancamos o `constructor` com `private`/`protected` para impedir a criação de objetos em estado inválido (`new Money(...)` solto é proibido).
+  - Toda criação passa por factories estáticas (`Money.from`, `Wallet.open`, `WagerTransaction.create`) que validam as invariantes antes de instanciar.
+  - A reconstrução vinda do banco usa `rehydrate(...)`, que **não revalida regras de transição**, apenas restaura estado já persistido (Seção 6.0 do `SPEC.md`).
+- **Value Object Imutável (`Money`):** ✅ Concluída + testada (`src/domain/value-objects/money.ts`)
+  - Usa `Decimal` (`decimal.js`) + `currency` ISO-4217, nunca `number`.
+  - Toda operação (`add`, `subtract`, `negate`) retorna uma **nova instância** sem mutar a anterior.
+  - `toJSON()` sempre serializa `amount` como string fixa de 2 casas (`toFixed(2)`).
+  - **Cuidado real com `decimal.js`:** `new Decimal(0).isPositive()` retorna `true` na lib, então usamos `this.value.greaterThan(0)` para `isPositive()` estritamente positivo.
+- **Aggregate Root `Wallet` *(carteira do jogador)* + `WalletLedgerEntry` *(extrato bancário imutável)*:** ✅ Concluídas + testadas (`src/domain/entities/wallet.ts` e `wallet-ledger-entry.ts`)
+  - **`Wallet.open(...)`** nasce com `version = 1` e valida saldo inicial `>= 0`.
+  - **`wallet.debit(...)` e `wallet.credit(...)`** fazem tudo atomicamente em memória: validam moeda, impedem saldo negativo (`InsufficientBalanceError`), atualizam `_balance`, sobem `_version` (`+1`) e **já devolvem o `WalletLedgerEntry` correspondente**. Assim é impossível alterar o saldo sem gerar linha no extrato!
+  - **`WalletLedgerEntry`** tem todos os campos `readonly` (zero setters — imutabilidade estrutural) e valida a prova real matemática (`isBalanced()`) na factory `create(...)`.
+  - **`rehydrate(...)`** reconstrói estado vindo do PostgreSQL sem revalidar transições (Seção 6.0 do `SPEC.md`).
+
+---
+
+## 7. Mapa Completo de Arquivos (O que cada arquivo faz e sua responsabilidade)
+
+| Arquivo | Responsabilidade exata |
+| :--- | :--- |
+| `docker-compose.yml` | Sobe o PostgreSQL 16 (porta `5433:5432`, `TZ=UTC`, healthcheck) e o LocalStack (SQS na porta `4566`). |
+| `infra/localstack/init-sqs.sh` | Script Linux (LF) rodado automaticamente no boot do LocalStack que cria `wager-transactions-dlq.fifo` e `wager-transactions.fifo` com `RedrivePolicy` (`maxReceiveCount=5`). |
+| `.env` / `.env.example` | Variáveis de ambiente (URL do banco na porta `5433`, endpoints SQS e parâmetros de backoff/polling). `.env` fica fora do Git. |
+| `package.json` | Dependências obrigatórias (NestJS, MikroORM, `decimal.js`, `@aws-sdk/client-sqs`) e scripts (`typecheck`, `test`, `migration:up/down/list`). |
+| `tsconfig.json` | TypeScript em modo `strict`, decorators habilitados e `useDefineForClassFields: false` (obrigatório para NestJS/MikroORM em `ES2022`). |
+| `mikro-orm.config.ts` | Configuração do pool (`min: 2, max: 20`), `allowGlobalContext: false` (evita vazamento do Identity Map) e migrations SQL transacionais manuais. |
+| `src/infrastructure/database/migrations/Migration20261130170000_InitialSchema.ts` | Cria as 5 tabelas (`wallets`, `wager_transactions`, `wallet_ledger_entries`, `inbox_messages`, `outbox_messages`), constraints, 4 índices e a trigger de imutabilidade do extrato + `down()` reversível. |
+| `src/domain/value-objects/money.ts` | Value Object imutável de dinheiro usando `Decimal` (`decimal.js`); valida ISO-4217 e até 2 casas decimais; bloqueia mistura de moedas (`CurrencyMismatchError`). |
+| `src/domain/entities/wallet-ledger-entry.ts` | Entidade imutável (só `readonly`, zero setters) de cada lançamento do extrato bancário; valida a prova real `isBalanced()` (`balanceBefore ± amount === balanceAfter`). |
+| `src/domain/entities/wallet.ts` | Aggregate Root da carteira do jogador; `open()` começa em `version = 1`; `debit()` e `credit()` atualizam saldo, sobem `version` e devolvem o `WalletLedgerEntry` na mesma chamada. |
+| `test/unit/money.test.ts` | 4 testes unitários de `Money` (precisão `0.10+0.20`, imutabilidade, entradas inválidas e conflito de moeda). |
+| `test/unit/wallet.test.ts` | 5 testes unitários de `Wallet` + `WalletLedgerEntry` (abertura, débito/crédito, saldo insuficiente, conflito de moeda e aritmética quebrada). |
+
+---
+
+## 8. Diário de Incidentes Reais Resolvidos (Ótimo para Contar na Entrevista!)
+1. **Conflito silencioso na porta `5432` (Windows):** Postgres nativo da máquina escutava em `0.0.0.0:5432` enquanto Docker escutava em `:::5432`. Isolamos o container em `5433:5432`.
+2. **MikroORM v6 sem entidades na Fase 2:** habilitamos `discovery: { warnWhenNoEntities: false }` para rodar migrations SQL manuais antes da Fase 4.
+3. **`ECONNREFUSED 127.0.0.1:5433`:** container parado após reinício; diagnosticado pelo código de erro e resolvido com `docker compose up -d`.
+4. **`bun test` varrendo subpasta de referência (`financeiro/`):** `bun test` sem filtro executou testes de integração de outra pasta (que exigiam usuário `wagering_owner`); resolvido travando o script `"test": "bun test test"` no `package.json`.
