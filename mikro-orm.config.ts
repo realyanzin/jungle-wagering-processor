@@ -1,17 +1,17 @@
 import 'reflect-metadata';
 import { Migrator } from '@mikro-orm/migrations';
 import { defineConfig } from '@mikro-orm/postgresql';
+import { ORM_ENTITIES } from './src/infrastructure/database/entities';
 
 export default defineConfig({
   clientUrl:
     process.env.DATABASE_URL ??
     'postgresql://wagering:wagering@localhost:5433/wagering_db',
 
-  // Entidades ORM serao registradas explicitamente na Fase 4 (sem poluir o dominio puro)
-  entities: [],
+  // Entidades ORM separadas do dominio puro (src/domain/ continua sem decorators)
+  entities: ORM_ENTITIES,
   discovery: {
-    // Permite rodar migrations SQL manuais na Fase 2 antes das entidades ORM existirem (Fase 4)
-    warnWhenNoEntities: false,
+    warnWhenNoEntities: true,
   },
 
   // Garante isolamento estrito do Identity Map entre requisicoes concorrentes (forca em.fork() / em.transactional())
